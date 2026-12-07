@@ -32,6 +32,18 @@
       </form>
     </section>
     <section class="card">
+      <h2>烘干工位详情 · 作废锁（只读）</h2>
+      <div id="scrap-locks" class="muted">加载中…</div>
+    </section>
+    <section class="card">
+      <h2>含水探针 · 打作废纹</h2>
+      <form id="scrap-form" class="grid-form" data-write-only>
+        <label>dry_no<input name="dry_no" type="text" required /></label>
+        <label>作废由头<input name="reason" type="text" required /></label>
+        <button type="submit" data-write-only>打作废纹</button>
+      </form>
+    </section>
+    <section class="card">
       <h2>工序汇总</h2>
       <pre id="summary-box" class="mono"></pre>
     </section>

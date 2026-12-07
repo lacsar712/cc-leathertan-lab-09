@@ -36,10 +36,40 @@ def create_item(payload: dict[str, Any], actor: str) -> dict[str, Any]:
     data["created_at"] = now_iso()
     data["updated_at"] = now_iso()
     data["actor"] = actor or data.get("actor") or "system"
+    drum_no = str(data["drum_no"])
     cols = ['cert_no', 'drum_no', 'grade', 'status', 'note', 'actor', 'created_at', 'updated_at']
     values = [data.get(c) for c in cols]
     ph = ", ".join("?" for _ in cols)
+    from db import begin_immediate
+
     with connect() as conn:
+        begin_immediate(conn)
+        # 乙形态：作废纹同事务挡回，心愿沉旁路凭证，主表零改
+        scrap = conn.execute(
+            "SELECT * FROM dry_set WHERE drum_no=? AND scrap_flag=1 ORDER BY id DESC",
+            (drum_no,),
+        ).fetchone()
+        if scrap:
+            conn.execute(
+                "INSERT OR IGNORE INTO cert_void(cert_no, drum_no, grade, reason, outcome, actor, created_at) "
+                "VALUES (?,?,?,?,?,?,?)",
+                (
+                    str(data["cert_no"]), drum_no, float(data["grade"]),
+                    "烘干工位作废纹：" + str(scrap["scrap_reason"] or "含水探针脆裂"),
+                    "作废意图沉旁路凭证", data["actor"], now_iso(),
+                ),
+            )
+            conn.commit()
+            raise ValueError("作废纹档禁止新立出厂证：" + drum_no)
+        # 同卷单签章：双签章员抢点印至多一笔
+        claim = conn.execute("SELECT 1 FROM cert_claim WHERE drum_no=?", (drum_no,)).fetchone()
+        if claim:
+            conn.rollback()
+            raise ValueError("同卷已有签章员点印：" + drum_no)
+        conn.execute(
+            "INSERT INTO cert_claim(drum_no, actor, created_at) VALUES (?,?,?)",
+            (drum_no, data["actor"], now_iso()),
+        )
         cur = conn.execute(
             "INSERT INTO tan_cert (" + ", ".join(cols) + ") VALUES (" + ph + ")",
             values,
@@ -51,6 +81,21 @@ def create_item(payload: dict[str, Any], actor: str) -> dict[str, Any]:
     if not item:
         raise ValueError("写入后读取失败")
     return item
+
+
+def list_for_drum(drum_no: str) -> list[dict[str, Any]]:
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM tan_cert WHERE drum_no=? ORDER BY id DESC", (drum_no,)
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def void_history() -> list[dict[str, Any]]:
+    """作废意图旁路凭证（只读历史层，不得回流主证档）。"""
+    with connect() as conn:
+        rows = conn.execute("SELECT * FROM cert_void ORDER BY id DESC").fetchall()
+    return [dict(r) for r in rows]
 
 
 def update_status(item_id: int, status: str, actor: str) -> dict[str, Any]:

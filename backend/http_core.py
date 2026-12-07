@@ -128,6 +128,67 @@ def handle(method: str, path: str, body: dict | None, cookies: dict, headers: di
         except PermissionError:
             return json_bytes({"error": "未登录"}, 401) + (None, None, None)
         return json_bytes(gate.board()) + (None, None, None)
+    if method == "GET" and path == "/api/gate/scrap-locks":
+        try:
+            require_login(req)
+        except PermissionError:
+            return json_bytes({"error": "未登录"}, 401) + (None, None, None)
+        from services import dries_svc
+        return json_bytes(dries_svc.scrap_locks()) + (None, None, None)
+    if method == "GET" and path == "/api/gate/void-history":
+        try:
+            require_login(req)
+        except PermissionError:
+            return json_bytes({"error": "未登录"}, 401) + (None, None, None)
+        return json_bytes(gate.void_history_layer()) + (None, None, None)
+    if method == "GET" and path == "/api/gate/reconcile":
+        try:
+            require_login(req)
+        except PermissionError:
+            return json_bytes({"error": "未登录"}, 401) + (None, None, None)
+        return json_bytes(gate.reconcile_void()) + (None, None, None)
+    if method == "GET" and path == "/api/gate/rollmix":
+        try:
+            require_login(req)
+        except PermissionError:
+            return json_bytes({"error": "未登录"}, 401) + (None, None, None)
+        from services import dyes_svc
+        return json_bytes(dyes_svc.roll_mix_bundles()) + (None, None, None)
+    if method == "GET" and path == "/api/gate/outbound":
+        try:
+            require_login(req)
+        except PermissionError:
+            return json_bytes({"error": "未登录"}, 401) + (None, None, None)
+        return json_bytes({"items": gate.outbound_refs()}) + (None, None, None)
+    if method == "POST" and path == "/api/gate/scrap":
+        try:
+            u = require_write(req)
+        except PermissionError as e:
+            return json_bytes({"error": str(e)}, 403) + (None, None, None)
+        from services import dries_svc
+        b = body or {}
+        try:
+            item = dries_svc.mark_scrap(
+                str(b.get("dry_no") or ""), str(b.get("reason") or ""), u["username"]
+            )
+        except ValueError as e:
+            return json_bytes({"error": str(e)}, 400) + (None, None, None)
+        return json_bytes({"item": item}) + (None, None, None)
+    if method == "POST" and path.startswith("/api/gate/print/"):
+        try:
+            require_write(req)
+        except PermissionError as e:
+            return json_bytes({"error": str(e)}, 403) + (None, None, None)
+        from services import dries_svc
+        try:
+            item_id = int(path[len("/api/gate/print/"):])
+        except Exception:
+            return json_bytes({"error": "bad id"}, 400) + (None, None, None)
+        try:
+            item = dries_svc.print_ticket(item_id)
+        except ValueError as e:
+            return json_bytes({"error": str(e)}, 400) + (None, None, None)
+        return json_bytes({"ticket": item}) + (None, None, None)
 
     from services import API_MAP
     for slug, modname in API_MAP.items():

@@ -61,6 +61,8 @@ def update_status(item_id: int, status: str, actor: str) -> dict[str, Any]:
     old = get_item(item_id)
     if not old:
         raise ValueError("记录不存在")
+    if old.get("scrap_flag"):
+        raise ValueError("作废纹不翻新：作废席不得改回任何工序档")
     with connect() as conn:
         conn.execute(
             "UPDATE dry_set SET status=?, updated_at=? WHERE id=?",
@@ -72,6 +74,76 @@ def update_status(item_id: int, status: str, actor: str) -> dict[str, Any]:
     if not item:
         raise ValueError("记录不存在")
     return item
+
+
+def get_by_number(dry_no: str) -> dict[str, Any] | None:
+    with connect() as conn:
+        r = conn.execute("SELECT * FROM dry_set WHERE dry_no=?", (dry_no,)).fetchone()
+    return dict(r) if r else None
+
+
+def scrap_marks_for_drum(drum_no: str) -> list[dict[str, Any]]:
+    """跨表联查：该卷在烘干工位是否带作废纹。"""
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM dry_set WHERE drum_no=? AND scrap_flag=1 ORDER BY id DESC",
+            (drum_no,),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def mark_scrap(dry_no: str, reason: str, actor: str) -> dict[str, Any]:
+    """含水探针判脆裂 → 打作废纹；同事务写烘干工位详情，且不可翻新。"""
+    reason = (reason or "").strip()
+    if not reason:
+        raise ValueError("作废由头不能为空")
+    with connect() as conn:
+        row = conn.execute("SELECT * FROM dry_set WHERE dry_no=?", (dry_no,)).fetchone()
+        if not row:
+            raise ValueError("烘干席不存在")
+        row = dict(row)
+        if row.get("scrap_flag"):
+            raise ValueError("该席已带作废纹")
+        note = (str(row.get("note") or "") + " · 作废由头：" + reason).strip(" ·")
+        conn.execute(
+            "UPDATE dry_set SET scrap_flag=1, scrap_reason=?, note=?, updated_at=? WHERE id=?",
+            (reason, note, now_iso(), int(row["id"])),
+        )
+        conn.commit()
+    audit("dry_set", int(row["id"]), "scrap", "作废纹：" + reason, actor)
+    item = get_item(int(row["id"]))
+    if not item:
+        raise ValueError("写入后读取失败")
+    return item
+
+
+def print_ticket(item_id: int) -> dict[str, Any]:
+    """烘干工位打印：作废纹席不得打印。"""
+    item = get_item(item_id)
+    if not item:
+        raise ValueError("记录不存在")
+    if item.get("scrap_flag"):
+        raise ValueError("作废纹席禁止打印烘干工位票")
+    return item
+
+
+def scrap_locks() -> dict[str, Any]:
+    """含水探针栏作废锁列表（同显作废锁）。"""
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM dry_set WHERE scrap_flag=1 ORDER BY id DESC"
+        ).fetchall()
+    items = [
+        {
+            "dry_no": r["dry_no"],
+            "drum_no": r["drum_no"],
+            "moisture_pct": r["moisture_pct"],
+            "label": "作废锁",
+            "reason": r["scrap_reason"],
+        }
+        for r in rows
+    ]
+    return {"count": len(items), "items": items}
 
 
 def search_keyword(kw: str) -> list[dict[str, Any]]:

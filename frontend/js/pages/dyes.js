@@ -7,6 +7,21 @@
     LT.renderTable(document.getElementById("data-table"), rows.items || [], ["id", "status", "note"]);
     const sum = await LT.get(api + "/summary");
     document.getElementById("summary-box").textContent = JSON.stringify(sum, null, 2);
+    await refreshRollmix();
+  }
+  async function refreshRollmix() {
+    const out = await LT.get("/api/gate/rollmix");
+    const el = document.getElementById("rollmix-lamps");
+    if (!el) return;
+    if (!out.groups || !out.groups.length) {
+      el.innerHTML = '<span class="muted">暂无拼卷</span>';
+      return;
+    }
+    el.innerHTML = out.groups.map(g => {
+      const cls = g.state === "可外发" ? "ok" : (g.state === "作废锁" ? "scrap" : "warn");
+      const label = g.state === "可外发" ? "外发绿" : (g.state === "作废锁" ? "作废锁" : "待定");
+      return `<div><span class="chip ${cls}">${label}</span> ${g.drum_no} · ${g.lot_count} 卷证链 · 可外发=${g.outbound_ok}</div>`;
+    }).join("");
   }
   function bind() {
     LT.wireChrome();

@@ -80,11 +80,29 @@ CREATE TABLE IF NOT EXISTS dry_set(
   dry_no TEXT NOT NULL,
   drum_no TEXT NOT NULL,
   moisture_pct REAL NOT NULL,
+  scrap_flag INTEGER NOT NULL DEFAULT 0,
+  scrap_reason TEXT,
   status TEXT NOT NULL,
   note TEXT,
   actor TEXT,
   created_at TEXT,
   updated_at TEXT
+);
+CREATE TABLE IF NOT EXISTS cert_void(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  cert_no TEXT NOT NULL,
+  drum_no TEXT NOT NULL UNIQUE,
+  grade REAL,
+  reason TEXT,
+  outcome TEXT,
+  actor TEXT,
+  created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS cert_claim(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  drum_no TEXT NOT NULL UNIQUE,
+  actor TEXT,
+  created_at TEXT
 );
 CREATE TABLE IF NOT EXISTS tan_cert(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -116,15 +134,34 @@ def now_iso() -> str:
 
 def connect() -> sqlite3.Connection:
     DATA.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=15)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA busy_timeout=15000")
     return conn
 
 
 def ensure_db() -> None:
     with connect() as conn:
         conn.executescript(SCHEMA)
+        _migrate(conn)
         conn.commit()
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    """老库补齐作废纹/旁路凭证列；幂等。"""
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(dry_set)").fetchall()}
+    if "scrap_flag" not in cols:
+        conn.execute("ALTER TABLE dry_set ADD COLUMN scrap_flag INTEGER NOT NULL DEFAULT 0")
+    if "scrap_reason" not in cols:
+        conn.execute("ALTER TABLE dry_set ADD COLUMN scrap_reason TEXT")
+
+
+def begin_immediate(conn: sqlite3.Connection) -> None:
+    """写冲突立即上锁，避免双签章员并发读后再写穿透。"""
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+    except sqlite3.OperationalError:
+        conn.execute("BEGIN")
 
 
 def audit(table: str, row_id: int, action: str, detail: str, actor: str) -> None:

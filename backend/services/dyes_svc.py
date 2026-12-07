@@ -13,6 +13,54 @@ def list_items(limit: int = 200) -> list[dict[str, Any]]:
     return [dict(r) for r in rows]
 
 
+def roll_mix_bundles() -> dict[str, Any]:
+    """配色拼卷候区：按卷聚合；含作废纹卷显作废锁红，禁借可外发读轨。"""
+    with connect() as conn:
+        scrap = {
+            str(r["drum_no"])
+            for r in conn.execute("SELECT DISTINCT drum_no FROM dry_set WHERE scrap_flag=1").fetchall()
+        }
+        dry_ok = {
+            str(r["drum_no"])
+            for r in conn.execute(
+                "SELECT DISTINCT drum_no FROM dry_set WHERE status='已完成' AND scrap_flag=0"
+            ).fetchall()
+        }
+        cert_drums = {
+            str(r["drum_no"])
+            for r in conn.execute("SELECT DISTINCT drum_no FROM tan_cert").fetchall()
+        }
+        rows = conn.execute(
+            "SELECT * FROM dye_fatliquor ORDER BY id DESC"
+        ).fetchall()
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for r in rows:
+        groups.setdefault(str(r["drum_no"]), []).append(dict(r))
+    out: list[dict[str, Any]] = []
+    for drum_no, items in groups.items():
+        if drum_no in scrap:
+            state, green, outbound = "作废锁", False, False
+        elif drum_no in dry_ok and drum_no in cert_drums:
+            state, green, outbound = "可外发", True, True
+        else:
+            state, green, outbound = "待定", False, False
+        out.append(
+            {
+                "drum_no": drum_no,
+                "lot_count": len(items),
+                "state": state,
+                "green": green,
+                "outbound_ok": outbound,
+            }
+        )
+    out.sort(key=lambda g: (not g["green"], g["drum_no"]))
+    return {
+        "title": "配色拼卷候区",
+        "count": len(out),
+        "groups": out,
+    }
+
+
 def get_item(item_id: int) -> dict[str, Any] | None:
     with connect() as conn:
         r = conn.execute("SELECT * FROM dye_fatliquor WHERE id=?", (item_id,)).fetchone()
